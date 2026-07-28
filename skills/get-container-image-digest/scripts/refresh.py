@@ -13,6 +13,7 @@ Stdlib only. Works against any registry that speaks the Docker Registry
 HTTP API v2 (Docker Hub, ghcr.io, quay.io, gcr.io, private registries).
 """
 import argparse
+import concurrent.futures
 import json
 import re
 import sys
@@ -58,20 +59,20 @@ class Registry:
     def _url(self, path):
         return f"https://{self.host}/v2/{self.repo}/{path}"
 
-    def _open(self, url, accept=None):
+    def _open(self, url, accept=None, method="GET"):
         headers = {}
         if accept:
             headers["Accept"] = accept
         if self.token:
             headers["Authorization"] = f"Bearer {self.token}"
-        req = urllib.request.Request(url, headers=headers)
+        req = urllib.request.Request(url, headers=headers, method=method)
         try:
             return urllib.request.urlopen(req, timeout=15)
         except urllib.error.HTTPError as e:
             if e.code == 401 and not self.token:
                 self._authenticate(e.headers.get("WWW-Authenticate", ""))
                 if self.token:
-                    return self._open(url, accept)
+                    return self._open(url, accept, method)
             raise
 
     def _authenticate(self, www_auth):
@@ -97,6 +98,25 @@ class Registry:
         with self._open(self._url(f"blobs/{digest}")) as r:
             return json.load(r)
 
+    def head_digest(self, ref):
+        with self._open(self._url(f"manifests/{ref}"), ACCEPT, method="HEAD") as r:
+            return r.headers.get("Docker-Content-Digest")
+
+    def list_tags(self):
+        tags = []
+        url = self._url("tags/list")
+        while url:
+            with self._open(url) as r:
+                tags.extend(json.load(r).get("tags") or [])
+                link = r.headers.get("Link")
+            url = None
+            if link:
+                m = re.match(r'<([^>]+)>;\s*rel="next"', link)
+                if m:
+                    next_url = m.group(1)
+                    url = next_url if next_url.startswith("http") else f"https://{self.host}{next_url}"
+        return tags
+
 
 def platforms(index_body):
     # attestation/signature entries use architecture "unknown" -- not a real platform
@@ -108,15 +128,29 @@ def platforms(index_body):
             yield arch, label, p.get("os", "linux"), m["digest"]
 
 
-def image_version(reg, manifest_body):
-    # e.g. "3.13.14-trixie" for python:3.13 -- not every image sets this
-    ann = manifest_body.get("annotations") or {}
-    v = ann.get("org.opencontainers.image.version")
-    if v:
-        return v
-    config = reg.get_blob_json(manifest_body["config"]["digest"])
-    labels = (config.get("config") or {}).get("Labels") or {}
-    return labels.get("org.opencontainers.image.version")
+VERSION_RE = re.compile(r'^v?\d+(\.\d+){1,3}$')
+
+
+MAX_VERSION_CANDIDATES = 30
+
+
+def find_version_tag(reg, tag, top_digest):
+    # e.g. tag "latest"/"stable"/"main" -> "v1.2.3", found by matching the
+    # digest against other tags in the repo -- not every repo has one.
+    # ponytail: one HEAD request per candidate tag (registry API has no
+    # bulk tag->digest lookup), so cap it -- repos with hundreds of
+    # version-looking tags (e.g. "python") would otherwise take forever.
+    # Raise the cap, or sort candidates by recency first, if this misses too often.
+    if VERSION_RE.match(tag):
+        return None
+    candidates = [t for t in reg.list_tags() if t != tag and VERSION_RE.match(t)]
+    # newest first -- "latest"/"stable" is almost always the highest version,
+    # and it lets the cap above actually hit early on repos with many tags
+    candidates.sort(key=lambda t: tuple(int(p) for p in t.lstrip("v").split(".")), reverse=True)
+    for t in candidates[:MAX_VERSION_CANDIDATES]:
+        if reg.head_digest(t) == top_digest:
+            return t
+    return None
 
 
 def pick_platform(index_body, arch, os_):
@@ -161,17 +195,15 @@ def main():
     repo_display = repo[len("library/"):] if repo.startswith("library/") and registry == "registry-1.docker.io" else repo
     prefix = "" if registry == "registry-1.docker.io" else f"{registry}/"
 
-    def describe(digest_, manifest_body=None):
-        if manifest_body is None:
-            _, _, manifest_body = reg.get_manifest(digest_)
-        version = image_version(reg, manifest_body)
+    def describe(digest_):
         ref = f"{prefix}{repo_display}:{tag}@{digest_}"
-        return f"{ref}  ({prefix}{repo_display}:{version})" if version else ref
+        return f"{ref}  ({prefix}{repo_display}:{version_tag})" if version_tag else ref
 
     media_type, top_digest, body = reg.get_manifest(tag)
+    version_tag = find_version_tag(reg, tag, top_digest)
     if media_type in MANIFEST_TYPES:
         # single-arch repo, nothing to pick between
-        print(describe(top_digest, body))
+        print(describe(top_digest))
     elif media_type in INDEX_TYPES:
         if arch:
             new_digest = pick_platform(body, arch, args.os)

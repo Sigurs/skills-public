@@ -29,7 +29,7 @@ python3 ~/.agents/skills/get-container-image-digest/scripts/refresh.py "python:3
 
 Prints the new fully-pinned ref to stdout (one line per arch when listing all); detection details go to stderr. Stdlib only, no install needed.
 
-When the image sets an `org.opencontainers.image.version` annotation/label (most official images do), the resolved full version is appended, e.g. `python:3.13@sha256:...  (python:3.13.14-trixie)` — useful since `python:3.13` alone doesn't tell you the patch version.
+When the tag (e.g. `latest`, `stable`, `main`) isn't itself a version, the tool looks for another tag in the repo pointing at the same digest that looks like a version (`v1.2.3`, `1.2.3`, ...) and appends it, e.g. `myimage:stable@sha256:...  (myimage:v1.2.3)` — useful since `stable` alone doesn't tell you which version you're pinned to.
 
 | Flag | Description |
 |------|-------------|
