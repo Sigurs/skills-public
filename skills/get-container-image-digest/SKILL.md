@@ -1,6 +1,6 @@
 ---
-name: refresh-container-image-digest
-description: Refresh a digest-pinned container image's hash for its current tag (e.g. python:3.13@sha256:...), always resolved per-arch. Also fetches digests for a fresh, unpinned tag.
+name: get-container-image-digest
+description: Get or refresh the latest digest for a specific container image by tag (e.g. python:3.13).
 version: 1.0.0
 author: sigurs
 license: MIT
@@ -10,7 +10,7 @@ metadata:
     tags: [containers, docker, oci, registry, digest, pinning, kubernetes, gitops]
 ---
 
-# Refresh Container Image Digest
+# Get Container Image Digest
 
 For images pinned like `python:3.13@sha256:...` where the tag stays fixed but the registry moves the digest underneath it periodically (security patches, base image rebuilds). Refreshes the digest for the *same* tag by default — no version hunting, no surprises. Never returns an index (manifest-list) digest — always a concrete per-arch manifest digest.
 
@@ -24,7 +24,7 @@ That last case also makes this useful for the first pin, not just refreshes: `py
 ## Usage
 
 ```bash
-python3 ~/.agents/skills/refresh-container-image-digest/scripts/refresh.py "python:3.13@sha256:62ce035b689c9ca811b8c06d1268330ead68fdd922b2fe021aac3812d6a7475e"
+python3 ~/.agents/skills/get-container-image-digest/scripts/refresh.py "python:3.13@sha256:62ce035b689c9ca811b8c06d1268330ead68fdd922b2fe021aac3812d6a7475e"
 ```
 
 Prints the new fully-pinned ref to stdout (one line per arch when listing all); detection details go to stderr. Stdlib only, no install needed.
