@@ -24,7 +24,7 @@ That last case also makes this useful for the first pin, not just refreshes: `py
 ## Usage
 
 ```bash
-python3 scripts/refresh.py "python:3.13@sha256:62ce035b689c9ca811b8c06d1268330ead68fdd922b2fe021aac3812d6a7475e"
+python3 ~/.agents/skills/refresh-container-image-digest/scripts/refresh.py "python:3.13@sha256:62ce035b689c9ca811b8c06d1268330ead68fdd922b2fe021aac3812d6a7475e"
 ```
 
 Prints the new fully-pinned ref to stdout (one line per arch when listing all); detection details go to stderr. Stdlib only, no install needed.

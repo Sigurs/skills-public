@@ -19,7 +19,7 @@ Requires `SEARXNG_URL` pointing at a SearXNG instance (public or self-hosted, e.
 ## Search
 
 ```bash
-python3 scripts/search.py "python async programming"
+python3 ~/.agents/skills/searxng-search/scripts/search.py "python async programming"
 ```
 
 Prints title, URL, and snippet per result. Stdlib only, no install needed.
