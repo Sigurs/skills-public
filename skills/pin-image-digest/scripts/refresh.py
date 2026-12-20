@@ -1,13 +1,12 @@
 #!/usr/bin/env python3
-"""Refresh a container image ref's digest for its current tag, always
-resolved to a per-arch manifest digest (never an index digest).
+"""Refresh a container image ref's digest for its current tag.
 
-- Ref has a manifest digest -> detect its arch, re-fetch that same arch's
-  current digest (or --arch's, if given).
-- Ref has no digest (or an index digest) and --arch is given -> fetch that
-  arch's digest.
-- Ref has no digest (or an index digest) and no --arch -> print every
-  arch's digest.
+- Ref has an index (multi-arch) digest -> print the tag's current index digest.
+- Ref has a per-arch manifest digest -> detect its arch, print that same
+  arch's current digest.
+- Ref has no digest -> print the index digest and every arch's digest.
+- --index or --arch overrides the above: the index digest, or that arch's
+  digest. --arch all lists every arch.
 
 Stdlib only. Works against any registry that speaks the Docker Registry
 HTTP API v2 (Docker Hub, ghcr.io, quay.io, gcr.io, private registries).
@@ -45,9 +44,11 @@ def parse_ref(ref):
         registry, repo = parts[0], parts[1]
     else:
         registry, repo = "registry-1.docker.io", name
-        if "/" not in repo:
-            repo = "library/" + repo
-    return registry, repo, tag, digest
+    if registry in ("docker.io", "index.docker.io"):
+        registry = "registry-1.docker.io"
+    if registry == "registry-1.docker.io" and "/" not in repo:
+        repo = "library/" + repo
+    return registry, repo, name, tag, digest
 
 
 class Registry:
@@ -157,12 +158,12 @@ def pick_platform(index_body, arch, os_):
     # bare arch (e.g. "arm64") matches on base architecture; "arch/variant"
     # (e.g. "arm/v7") matches the full label -- needed since some arches
     # (32-bit arm) ship multiple variants under one index.
-    want_label = "/" in arch
-    matches = [
-        (label, d)
-        for base, label, o, d in platforms(index_body)
-        if o == os_ and (label == arch if want_label else base == arch)
-    ]
+    # An arch/variant with no exact match falls back to the base arch, since
+    # some indexes omit the variant (config says arm64/v8, index says arm64).
+    on_os = [(base, label, d) for base, label, o, d in platforms(index_body) if o == os_]
+    matches = [(label, d) for _, label, d in on_os if label == arch]
+    if not matches:
+        matches = [(label, d) for base, label, d in on_os if base == arch.split("/")[0]]
     if len(matches) > 1:
         sys.exit(f"ambiguous arch '{arch}': matches {', '.join(l for l, _ in matches)} -- specify arch/variant")
     return matches[0][1] if matches else None
@@ -171,33 +172,38 @@ def pick_platform(index_body, arch, os_):
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("ref", help="image ref, e.g. python:3.13@sha256:...")
-    p.add_argument("--arch", help="architecture to fetch/refresh, e.g. amd64, arm64, or 'all' to list every arch")
+    which = p.add_mutually_exclusive_group()
+    which.add_argument("--arch", help="architecture to fetch/refresh, e.g. amd64, arm64, or 'all' to list every arch")
+    which.add_argument("--index", action="store_true", help="print the tag's index (multi-arch) digest")
     p.add_argument("--os", default="linux")
     args = p.parse_args()
 
-    registry, repo, tag, digest = parse_ref(args.ref)
+    registry, repo, name, tag, digest = parse_ref(args.ref)
     if not tag:
         sys.exit("ref has no tag to refresh, e.g. python:3.13")
     reg = Registry(registry, repo)
 
     arch = None if args.arch == "all" else args.arch
-    if digest and not arch and args.arch != "all":
+    want_index = args.index
+    if digest and not args.arch and not want_index:
         media_type, _, body = reg.get_manifest(digest)
         if media_type in MANIFEST_TYPES:
             config = reg.get_blob_json(body["config"]["digest"])
             arch = config.get("architecture")
+            if variant := config.get("variant"):
+                arch += f"/{variant}"
             print(f"detected per-arch pin: {arch}/{args.os}", file=sys.stderr)
         elif media_type in INDEX_TYPES:
-            print("digest was an index pin, no single arch to preserve", file=sys.stderr)
+            want_index = True
+            print("detected index (multi-arch) pin", file=sys.stderr)
         else:
             sys.exit(f"unrecognized manifest media type: {media_type}")
 
-    repo_display = repo[len("library/"):] if repo.startswith("library/") and registry == "registry-1.docker.io" else repo
-    prefix = "" if registry == "registry-1.docker.io" else f"{registry}/"
-
+    # echo the name as written (python, docker.io/library/python, ...) so the
+    # output drops straight into the file the old ref came from
     def describe(digest_):
-        ref = f"{prefix}{repo_display}:{tag}@{digest_}"
-        return f"{ref}  ({prefix}{repo_display}:{version_tag})" if version_tag else ref
+        ref = f"{name}:{tag}@{digest_}"
+        return f"{ref}  ({name}:{version_tag})" if version_tag else ref
 
     media_type, top_digest, body = reg.get_manifest(tag)
     version_tag = find_version_tag(reg, tag, top_digest)
@@ -205,12 +211,15 @@ def main():
         # single-arch repo, nothing to pick between
         print(describe(top_digest))
     elif media_type in INDEX_TYPES:
-        if arch:
+        if want_index:
+            print(describe(top_digest))
+        elif arch:
             new_digest = pick_platform(body, arch, args.os)
             if not new_digest:
                 sys.exit(f"no manifest for {arch}/{args.os} in {tag}'s index")
             print(describe(new_digest))
         else:
+            print(f"index: {describe(top_digest)}")
             for _, label, o, d in platforms(body):
                 print(f"{label}/{o}: {describe(d)}")
     else:
