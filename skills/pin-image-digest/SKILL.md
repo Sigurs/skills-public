@@ -14,10 +14,12 @@ metadata:
 
 A tag like `python:3.13` moves to new builds over time; `@sha256:...` freezes one. The script never changes the tag. Python standard library only.
 
+`SKILL_DIR` is a placeholder: replace it with the directory this file is in.
+
 ## Pin for the first time
 
 ```bash
-python3 ~/.agents/skills/pin-image-digest/scripts/refresh.py python:3.13-slim --index
+python3 SKILL_DIR/scripts/refresh.py python:3.13-slim --index
 ```
 
 Prints `python:3.13-slim@sha256:...`. Put that in the file in place of the old ref.
@@ -29,7 +31,7 @@ Prints `python:3.13-slim@sha256:...`. Put that in the file in place of the old r
 Pass the ref exactly as it is in the file, digest included:
 
 ```bash
-python3 ~/.agents/skills/pin-image-digest/scripts/refresh.py "python:3.13-slim@sha256:3c7e..."
+python3 SKILL_DIR/scripts/refresh.py "python:3.13-slim@sha256:3c7e..."
 ```
 
 It returns the same kind of pin (multi-arch or single-arch) with the current digest. Replace the old ref with it. Same digest means already up to date.
